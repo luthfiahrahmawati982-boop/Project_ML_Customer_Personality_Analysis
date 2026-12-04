@@ -1,11 +1,48 @@
 import streamlit as st
 import pandas as pd
-import joblib
-
-# Load model pipeline yang sudah dilatih
-model = joblib.load('best_campaign_model.pkl')
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
 
 st.set_page_config(page_title="Prediksi Respons Kampanye Pelanggan", layout="centered")
+
+@st.cache_resource
+def load_and_train_model():
+    df = pd.read_csv('marketing_campaign.csv', sep='\t')
+    df_clean = df.drop(columns=['ID', 'Z_CostContact', 'Z_Revenue'], errors='ignore').copy()
+    
+    df_clean['Dt_Customer'] = pd.to_datetime(df_clean['Dt_Customer'], format='%d-%m-%Y')
+    df_clean['Customer_Tenure_Days'] = (df_clean['Dt_Customer'].max() - df_clean['Dt_Customer']).dt.days
+    df_clean = df_clean.drop(columns=['Dt_Customer'])
+    
+    df_clean['Age'] = 2026 - df_clean['Year_Birth']
+    spending_cols = ['MntWines', 'MntFruits', 'MntMeatProducts', 'MntFishProducts', 'MntSweetProducts', 'MntGoldProds']
+    df_clean['Total_Spending'] = df_clean[spending_cols].sum(axis=1)
+    df_clean['Total_Children'] = df_clean['Kidhome'] + df_clean['Teenhome']
+    df_clean = df_clean[(df_clean['Age'] < 100) & (df_clean['Income'] < 200000)]
+    
+    X = df_clean.drop(columns=['Response'])
+    y = df_clean['Response']
+    
+    num_cols = X.select_dtypes(include=['int64', 'float64']).columns.tolist()
+    cat_cols = X.select_dtypes(include=['object']).columns.tolist()
+    
+    preprocessor = ColumnTransformer([
+        ('num', Pipeline([('imputer', SimpleImputer(strategy='median')), ('scaler', StandardScaler())]), num_cols),
+        ('cat', Pipeline([('imputer', SimpleImputer(strategy='most_frequent')), ('onehot', OneHotEncoder(handle_unknown='ignore'))]), cat_cols)
+    ])
+    
+    model = Pipeline([
+        ('preprocessor', preprocessor),
+        ('classifier', LogisticRegression(C=0.1, class_weight='balanced', max_iter=1000, random_state=42))
+    ])
+    model.fit(X, y)
+    return model
+
+model = load_and_train_model()
+
 st.title("📊 Prediksi Respons Kampanye Pemasaran")
 st.write("Masukkan profil dan riwayat transaksi pelanggan untuk memprediksi apakah pelanggan akan merespons kampanye terbaru.")
 
@@ -46,8 +83,7 @@ cmp4 = c4.checkbox("Cmp 4")
 cmp5 = c5.checkbox("Cmp 5")
 
 if st.button("Prediksi Respons Pelanggan", type="primary"):
-    # Susun input sesuai dengan kolom saat training
-    total_spending = mnt_wines + mnt_meat + 50 # ditambah estimasi kategori lain
+    total_spending = mnt_wines + mnt_meat + 50
     input_data = pd.DataFrame([{
         'Year_Birth': 2026 - age,
         'Education': education,
